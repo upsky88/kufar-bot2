@@ -1,0 +1,32 @@
+{
+  "cat": "8080",
+  "params": {},
+  "min_price_usd": 0,
+  "max_price_usd": 300,
+  "skip_zero_price": true,
+  "include_words": [],
+  "exclude_words": [
+    "реплика",
+    "копия",
+    "люкс качество",
+    "1:1",
+    "1 в 1",
+    "подделка"
+  ],
+  "param_filters": {
+    "condition": [
+      "Новое"
+    ]
+  },
+  "paused": false,
+  "seed_on_first_run": true,
+  "max_messages_per_run": 10,
+  "size": 40,
+  "ai": {
+    "enabled": true,
+    "model": "gemini-2.5-flash",
+    "max_images": 2,
+    "max_checks_per_run": 5,
+    "prompt": ""
+  }
+}
