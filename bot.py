@@ -37,6 +37,7 @@ SENT_LIMIT = 3000
 KEEPALIVE_DAYS = 30  # раз в месяц трогаем state.json, чтобы Actions не отключил workflow
 IMG_MAX_BYTES = 4_000_000
 NO_MAX = 10**9
+DEFAULT_MODEL = "gemini-3.5-flash-lite"  # gemini-2.5-flash отключили для новых ключей (API отдаёт 404)
 
 CATS = {
     "8080": "Женская одежда",
@@ -81,8 +82,8 @@ HELP = """🤖 Что я умею
 Присылаю новые объявления с Куфара по твоим фильтрам.
 
 /show — показать текущие фильтры
-/max 500 — макс. цена, $ (0 — без лимита)
-/min 100 — мин. цена, $
+/max 900 — макс. цена, Br (0 — без лимита)
+/min 100 — мин. цена, Br
 /words nike, adidas — нужные слова (любое из); без аргумента — очистить
 /add зимняя куртка — добавить слово
 /del слово — убрать слово
@@ -94,6 +95,7 @@ HELP = """🤖 Что я умею
 /param women_clothes_brand Nike — точное поле объявления
 /unparam women_clothes_brand — убрать поле
 /ai on|off — проверка фото через Gemini
+/model gemini-3.5-flash-lite — сменить модель AI (без аргумента — текущая)
 /pause — выключить уведомления
 /resume — включить обратно
 
@@ -162,17 +164,60 @@ def price_usd(ad):
         return 0.0
 
 
+USD_TO_BYN = 3.0  # только для пересчёта старых лимитов, заданных в долларах
+
+
+def price_byn(ad):
+    """Цена объявления в белорусских рублях (Куфар отдаёт в копейках)."""
+    try:
+        if ad.get("price_byn") is not None:
+            return round(int(ad.get("price_byn") or 0) / 100, 2)
+    except (TypeError, ValueError):
+        pass
+    return round(price_usd(ad) * USD_TO_BYN, 2)
+
+
+def fmt_money(v):
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return f"{v} Br"
+    s = f"{v:,.0f}" if v.is_integer() else f"{v:,.2f}"
+    return s.replace(",", " ") + " Br"
+
+
+def migrate_config(cfg):
+    """Старые лимиты в долларах (min_price_usd/max_price_usd) -> белорусские рубли.
+    Возвращает True, если что-то поменяли."""
+    changed = False
+    for usd_key, byn_key in (("min_price_usd", "min_price_byn"), ("max_price_usd", "max_price_byn")):
+        if usd_key not in cfg:
+            continue
+        val = cfg.pop(usd_key)
+        try:
+            val = float(val or 0)
+        except (TypeError, ValueError):
+            val = 0.0
+        if byn_key not in cfg:
+            if usd_key == "max_price_usd" and (val <= 0 or val >= NO_MAX):
+                cfg[byn_key] = NO_MAX
+            else:
+                cfg[byn_key] = int(round(val * USD_TO_BYN))
+        changed = True
+    return changed
+
+
 def text_of(ad):
     return f"{ad.get('subject') or ''} {ad.get('body_short') or ''}".lower()
 
 
 def matches(ad, cfg):
-    p = price_usd(ad)
+    p = price_byn(ad)
     if p == 0 and cfg.get("skip_zero_price", True):
         return False
-    if p < (cfg.get("min_price_usd", 0) or 0):
+    if p < (cfg.get("min_price_byn", 0) or 0):
         return False
-    if p > (cfg.get("max_price_usd", NO_MAX) or NO_MAX):
+    if p > (cfg.get("max_price_byn", NO_MAX) or NO_MAX):
         return False
 
     text = text_of(ad)
@@ -203,7 +248,7 @@ def image_url(img):
 def ai_check(ad, cfg, api_key):
     """Возвращает dict или None. Ошибки не роняют бота."""
     ai = cfg.get("ai") or {}
-    model = ai.get("model") or "gemini-2.5-flash"
+    model = ai.get("model") or DEFAULT_MODEL
     images = [i for i in (ad.get("images") or []) if i.get("path")]
     images = images[: int(ai.get("max_images", 2))]
     if not images:
@@ -269,9 +314,9 @@ def format_ad(ad, ai=None, limit=4000):
     condition = params.get("condition") or ""
     place = ", ".join(x for x in (params.get("area"), params.get("region")) if x)
 
-    price = price_usd(ad)
+    price = price_byn(ad)
     head = [f"🆕 {ad.get('subject') or 'Без названия'}"]
-    head.append(f"💰 {price:,.0f} $" if price else "💰 цена не указана")
+    head.append(f"💰 {fmt_money(price)}" if price else "💰 цена не указана")
     info = " · ".join(str(x) for x in (brand, size, condition) if x)
     if info:
         head.append(f"🏷 {info}")
@@ -348,9 +393,9 @@ def cfg_summary(cfg, sent_count):
     cat_line = f"{cat} — {CATS[cat]}" if cat in CATS else cat
     rgn = str(params.get("rgn", ""))
     region = REGION_NAMES.get(rgn, f"rgn={rgn}") if rgn else "вся Беларусь"
-    minp = cfg.get("min_price_usd", 0) or 0
-    maxp = cfg.get("max_price_usd", NO_MAX)
-    max_txt = "без верхнего лимита" if not maxp or maxp >= NO_MAX else f"до {maxp} $"
+    minp = cfg.get("min_price_byn", 0) or 0
+    maxp = cfg.get("max_price_byn", NO_MAX)
+    max_txt = "без верхнего лимита" if not maxp or maxp >= NO_MAX else f"до {fmt_money(maxp)}"
     pf = cfg.get("param_filters") or {}
     condition = ", ".join(str(x) for x in (pf.get("condition") or [])) or "любое"
     extra = []
@@ -365,7 +410,7 @@ def cfg_summary(cfg, sent_count):
         "⚙️ Текущие фильтры",
         f"Категория: {cat_line}",
         f"Регион: {region}",
-        f"Цена: от {minp} $, {max_txt}",
+        f"Цена: от {fmt_money(minp)}, {max_txt}",
         f"Состояние: {condition}",
         f"Слова (любое из): {inc}",
         f"Исключения: {exc}",
@@ -395,23 +440,23 @@ def handle_command(text, cfg, sent_count):
 
     if cmd in ("max", "min"):
         if not arg:
-            return f"Напиши число в долларах: /{cmd} 300", False
-        clean = arg.replace("$", "").replace(" ", "").replace(",", ".")
-        try:
-            val = float(clean)
-        except ValueError:
-            return "Нужно число в долларах, например: /max 300", False
+            return f"Напиши число в белорусских рублях (Br): /{cmd} 900", False
+        arg_norm = arg.replace("\u00a0", " ")
+        m = re.search(r"\d+(?: \d+)*(?:[.,]\d+)?", arg_norm)
+        if not m:
+            return "Нужно число в белорусских рублях, например: /max 900", False
+        val = float(m.group(0).replace(" ", "").replace(",", "."))
         if val < 0:
             return "Цена не может быть отрицательной", False
         val = int(val) if val.is_integer() else round(val, 2)
         if cmd == "max":
             if val == 0:
-                cfg["max_price_usd"] = NO_MAX
+                cfg["max_price_byn"] = NO_MAX
                 return "✅ Максимальная цена: без ограничения", True
-            cfg["max_price_usd"] = val
-            return f"✅ Максимальная цена: {val} $", True
-        cfg["min_price_usd"] = val
-        return f"✅ Минимальная цена: {val} $", True
+            cfg["max_price_byn"] = val
+            return f"✅ Максимальная цена: {fmt_money(val)}", True
+        cfg["min_price_byn"] = val
+        return f"✅ Минимальная цена: {fmt_money(val)}", True
 
     if cmd in ("words", "keywords", "слова"):
         if not arg:
@@ -552,6 +597,18 @@ def handle_command(text, cfg, sent_count):
             return "✅ AI-проверка фото выключена", True
         return "Формат: /ai on или /ai off", False
 
+    if cmd == "model":
+        ai = cfg.setdefault("ai", {})
+        if not arg:
+            return (f"Сейчас модель: {ai.get('model') or '(по умолчанию ' + DEFAULT_MODEL + ')'}\n"
+                    f"Рекомендуемая: {DEFAULT_MODEL}\n"
+                    f"Поставить: /model {DEFAULT_MODEL}\n"
+                    "Список доступных для твоего ключа: https://generativelanguage.googleapis.com/v1beta/models?key=КЛЮЧ"), False
+        if not re.fullmatch(r"[A-Za-z0-9._-]{3,60}", arg):
+            return "Имя модели — латиница, цифры, точка, дефис. Пример: /model gemini-3.5-flash-lite", False
+        ai["model"] = arg
+        return f"✅ Модель AI: {arg}", True
+
     if cmd in ("pause", "пауза", "стоп"):
         cfg["paused"] = True
         return "⏸ Уведомления на паузе. Включить: /resume", True
@@ -618,6 +675,7 @@ def process_commands(token, chat_id, cfg, state, sent_count):
 
 def main():
     cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    config_changed = migrate_config(cfg)  # старые лимиты в $ -> Br
     state = load_state()
     sent = state.get("sent") or []
     sent_set = set(sent)
@@ -627,13 +685,13 @@ def main():
     ai_key = os.environ.get("GEMINI_API_KEY", "").strip()
     dry_run = not token or not chat_id
 
-    config_changed = False
     updates_handled = False
     if not dry_run:
-        config_changed, updates_handled = process_commands(token, chat_id, cfg, state, len(sent))
+        cmd_changed, updates_handled = process_commands(token, chat_id, cfg, state, len(sent))
+        config_changed = config_changed or cmd_changed
         if config_changed:
             save_config(cfg)
-            print("config.json обновлён из команд в чате")
+            print("config.json обновлён (команды из чата / пересчёт цен в Br)")
 
     ai = cfg.get("ai") or {}
     ai_on = bool(ai.get("enabled")) and bool(ai_key)
