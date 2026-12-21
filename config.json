@@ -2,7 +2,7 @@
   "cat": "8080",
   "params": {},
   "min_price_byn": 0,
-  "max_price_byn": 900,
+  "max_price_byn": 300,
   "skip_zero_price": true,
   "include_words": [],
   "exclude_words": [
