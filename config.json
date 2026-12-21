@@ -1,8 +1,8 @@
 {
   "cat": "8080",
   "params": {},
-  "min_price_usd": 0,
-  "max_price_usd": 300,
+  "min_price_byn": 0,
+  "max_price_byn": 900,
   "skip_zero_price": true,
   "include_words": [],
   "exclude_words": [
@@ -24,7 +24,7 @@
   "size": 40,
   "ai": {
     "enabled": true,
-    "model": "gemini-2.5-flash",
+    "model": "gemini-3.5-flash-lite",
     "max_images": 2,
     "max_checks_per_run": 5,
     "prompt": ""
