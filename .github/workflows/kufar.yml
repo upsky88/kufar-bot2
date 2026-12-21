@@ -1,0 +1,43 @@
+name: kufar-bot
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"    # каждые 5 минут (UTC): опрос Куфара + команд из чата
+  workflow_dispatch:          # кнопка ручного запуска
+
+permissions:
+  contents: write             # чтобы коммитить state.json и config.json обратно в репозиторий
+
+concurrency:
+  group: kufar-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run bot
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python bot.py
+
+      - name: Save state and config
+        run: |
+          if [ -n "$(git status --porcelain state.json config.json)" ]; then
+            git config user.name "kufar-bot"
+            git config user.email "kufar-bot@users.noreply.github.com"
+            git add state.json config.json
+            git commit -m "bot: $(date -u +%FT%TZ)"
+            git push
+          else
+            echo "нет изменений"
+          fi
